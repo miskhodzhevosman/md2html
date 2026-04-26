@@ -54,51 +54,8 @@ def convert_md_to_html(md_content):
     html = re.sub(r'^---$', r'<hr>', html, flags=re.MULTILINE)
     html = re.sub(r'^\*\*\*$', r'<hr>', html, flags=re.MULTILINE)
     
-    # Списки неупорядоченные: - или *
-    lines = html.split('\n')
-    in_ul = False
-    result = []
-    
-    for line in lines:
-        if re.match(r'^[\*\-]\s+(.+)$', line):
-            if not in_ul:
-                result.append('<ul>')
-                in_ul = True
-            item = re.sub(r'^[\*\-]\s+(.+)$', r'<li>\1</li>', line)
-            result.append(item)
-        else:
-            if in_ul:
-                result.append('</ul>')
-                in_ul = False
-            result.append(line)
-    
-    if in_ul:
-        result.append('</ul>')
-    
-    html = '\n'.join(result)
-    
-    # Упорядоченные списки: 1. 2. и т.д.
-    lines = html.split('\n')
-    in_ol = False
-    result = []
-    
-    for line in lines:
-        if re.match(r'^\d+\.\s+(.+)$', line):
-            if not in_ol:
-                result.append('<ol>')
-                in_ol = True
-            item = re.sub(r'^\d+\.\s+(.+)$', r'<li>\1</li>', line)
-            result.append(item)
-        else:
-            if in_ol:
-                result.append('</ol>')
-                in_ol = False
-            result.append(line)
-    
-    if in_ol:
-        result.append('</ol>')
-    
-    html = '\n'.join(result)
+    # Вложенные списки (новая логика)
+    html = convert_nested_lists(html)
     
     # Цитаты: > text
     html = re.sub(r'^>\s+(.+)$', r'<blockquote>\1</blockquote>', html, flags=re.MULTILINE)
@@ -149,6 +106,91 @@ def convert_md_to_html(md_content):
     html = '\n'.join(result)
     
     return html
+
+def get_indent_level(line):
+    """Определяет уровень вложенности по табам/пробелам"""
+    indent = 0
+    for char in line:
+        if char == '\t':
+            indent += 1
+        elif char == ' ':
+            # Считаем 4 пробела = 1 таб
+            indent += 0.25
+        else:
+            break
+    return int(indent)
+
+def convert_nested_lists(text):
+    """Конвертирует вложенные списки в HTML"""
+    lines = text.split('\n')
+    result = []
+    
+    # Стек для отслеживания открытых списков
+    # Каждый элемент: (тип, уровень) где тип = 'ul' или 'ol'
+    list_stack = []
+    
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        
+        # Проверяем неупорядоченный список
+        ul_match = re.match(r'^(\t*|\s*)[\*\-]\s+(.+)$', line)
+        # Проверяем упорядоченный список
+        ol_match = re.match(r'^(\t*|\s*)\d+\.\s+(.+)$', line)
+        
+        if ul_match or ol_match:
+            if ul_match:
+                indent_str, content = ul_match.groups()
+                list_type = 'ul'
+            else:
+                indent_str, content = ol_match.groups()
+                list_type = 'ol'
+            
+            current_level = get_indent_level(indent_str)
+            
+            # Закрываем списки глубже текущего уровня
+            while list_stack and list_stack[-1][1] > current_level:
+                closed_type, _ = list_stack.pop()
+                result.append(f'</{closed_type}>')
+                if list_stack:
+                    result.append('</li>')
+            
+            # Если уровень совпадает, но тип другой - закрываем и открываем новый
+            if list_stack and list_stack[-1][1] == current_level and list_stack[-1][0] != list_type:
+                result.append('</li>')
+                closed_type, _ = list_stack.pop()
+                result.append(f'</{closed_type}>')
+                
+            # Если стек пуст или нужен новый уровень
+            if not list_stack or list_stack[-1][1] < current_level:
+                result.append(f'<{list_type}>')
+                list_stack.append((list_type, current_level))
+            elif list_stack and list_stack[-1][1] == current_level:
+                # Закрываем предыдущий элемент списка
+                result.append('</li>')
+            
+            result.append(f'<li>{content}')
+            
+        else:
+            # Не список - закрываем все открытые списки
+            if list_stack:
+                result.append('</li>')
+                while list_stack:
+                    list_type, _ = list_stack.pop()
+                    result.append(f'</{list_type}>')
+            
+            result.append(line)
+        
+        i += 1
+    
+    # Закрываем оставшиеся открытые списки
+    if list_stack:
+        result.append('</li>')
+        while list_stack:
+            list_type, _ = list_stack.pop()
+            result.append(f'</{list_type}>')
+    
+    return '\n'.join(result)
 
 def convert_tables(text):
     """Конвертирует Markdown таблицы в HTML"""
